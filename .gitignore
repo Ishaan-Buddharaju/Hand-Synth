@@ -1,1 +1,3 @@
-/mp_venv/
+.venv
+models/*
+.ruff_cache
