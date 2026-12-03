@@ -4,22 +4,30 @@ from contextlib import ExitStack
 import cv2
 import mediapipe as mp
 
+from audio.SynthEngine import SynthEngine
 from core.Hand import Hand
 from core.HandPose import recognize_pose
-from utils.drawing import draw_hand_debug, draw_labels, draw_landmarks
+from core.PerformanceController import (
+    PerformanceController,
+    left_palm_position,
+    select_hand_poses,
+)
+from utils.drawing import draw_landmarks, draw_performance
 from utils.mediapipe import mediapipe_init
 
 WIDTH, HEIGHT = 640, 480  # MediaPipe processing resolution
 WINDOW = 'Hand Synth'
 
 def main():
-    with ExitStack() as resources, mediapipe_init() as landmarker:
+    controller = PerformanceController()
+    with ExitStack() as resources, SynthEngine() as synth, mediapipe_init() as landmarker:
         resources.callback(cv2.destroyAllWindows)
         cv2.namedWindow(WINDOW)
         cap = cv2.VideoCapture(1, cv2.CAP_AVFOUNDATION)
         resources.callback(cap.release)
         last_ts = -1
-        show_debug = True
+        show_debug = False
+        show_hints = True
         while True:
             ret, frame = cap.read()
             if not ret:
@@ -41,17 +49,25 @@ def main():
                 )
             ]
             poses = [recognize_pose(hand) for hand in hands]
+            left_pose, right_pose = select_hand_poses(hands, poses)
+            synth.set_notes(controller.update(
+                left_pose, right_pose, ts,
+                left_palm_y=left_palm_position(hands, results.hand_landmarks),
+            ))
+            synth.check_health()
 
             # Normalized landmarks map directly onto the full-resolution frame.
             draw_landmarks(frame, results, reference_size=(WIDTH, HEIGHT))
             frame = cv2.flip(frame, 1)
-            draw_labels(frame, results, reference_size=(WIDTH, HEIGHT), mirrored=True, poses=poses)
-            if show_debug:
-                draw_hand_debug(frame, hands)
+            draw_performance(frame, controller, synth.underflows,
+                             debug_hands=hands if show_debug and show_hints else None,
+                             show_hints=show_hints)
             cv2.imshow(WINDOW, frame)
             key = cv2.waitKey(1) & 0xFF
             if key == ord('d'):
                 show_debug = not show_debug
+            elif key == ord('h'):
+                show_hints = not show_hints
             elif key == ord('q'):
                 break
 

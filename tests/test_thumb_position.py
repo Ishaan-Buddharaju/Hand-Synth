@@ -1,8 +1,8 @@
 import unittest
 from types import SimpleNamespace
 
-from core.Hand import Hand
 from core.Finger import FingerName
+from core.Hand import Hand
 
 
 def palm_points(tucked=True):

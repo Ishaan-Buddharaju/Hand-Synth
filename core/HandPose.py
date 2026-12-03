@@ -1,6 +1,6 @@
 """Named poses independent of hand geometry and synth actions."""
-from enum import Enum
 from dataclasses import dataclass
+from enum import Enum
 from math import isfinite
 from types import MappingProxyType
 

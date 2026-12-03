@@ -1,7 +1,102 @@
-import cv2
 from math import isfinite
+
+import cv2
+
 from core.HandPose import HandPose
-from core.Finger import Finger
+from core.PerformanceController import PerformanceMode
+
+
+def _highlight(frame, text, x, y, scale, *, right=False, large=False, centered=False):
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    size = (1.15 if large else .42) * scale
+    thickness = max(1, round((2 if large else 1) * scale))
+    padding = max(2, round(5 * scale))
+    (width, height), baseline = cv2.getTextSize(text, font, size, thickness)
+    box_width, box_height = width + 2 * padding, height + baseline + 2 * padding
+    if centered:
+        x -= box_width // 2
+        y -= box_height // 2
+    elif right:
+        x -= box_width
+    x, y = max(0, x), max(0, y)
+    x2, y2 = min(frame.shape[1], x + box_width), min(frame.shape[0], y + box_height)
+    region = frame[y:y2, x:x2]
+    if region.size:
+        cv2.convertScaleAbs(region, alpha=.2, dst=region)
+    cv2.putText(frame, text, (x + padding, y + padding + height), font,
+                size, (255, 255, 255), thickness, cv2.LINE_AA)
+    return box_height
+
+
+def chord_symbol(controller):
+    """Return the active major-key triad in lead-sheet notation, or an empty string when silent."""
+    degree = controller.active_degree
+    if not controller.target_notes or degree is None:
+        return ''
+    harmony = controller.harmony
+    letters = 'CDEFGAB'
+    letter = letters[(letters.index(harmony.spelling[0]) + degree - 1) % 7]
+    natural = dict(zip(letters, (0, 2, 4, 5, 7, 9, 11)))[letter]
+    delta = (harmony.note(degree) - natural + 6) % 12 - 6
+    accidental = '#' * delta if delta >= 0 else 'b' * -delta
+    suffix = {1: '', 2: 'm', 3: 'm', 4: '', 5: '', 6: 'm', 7: 'dim'}[degree]
+    return letter + accidental + suffix
+
+
+def draw_performance(frame, controller, underflows=0, debug_hands=None, show_hints=True):
+    """Draw corner-anchored text with tight 80%-opaque black highlights."""
+    height, width = frame.shape[:2]
+    scale = min(width / 640, height / 480)
+    margin = max(2, round(12 * scale))
+    gap = max(2, round(4 * scale))
+    selecting = controller.mode is PerformanceMode.KEY
+    if selecting:
+        _highlight(frame, controller.mode.value, width-margin, margin, scale, right=True)
+    harmony = controller.candidate_key if selecting else controller.harmony
+    octave = controller.candidate_octave if selecting else controller.patch.octave_shift
+    y = margin
+    y += _highlight(frame, harmony.key_label + (' (candidate)' if selecting else ''),
+                    margin, y, scale) + gap
+    y += _highlight(frame, f'Octave {octave:+d}', margin, y, scale) + gap
+    if selecting and show_hints:
+        lever = controller.octave_lever
+        status = 'Push up/down' if lever.armed else 'Return to center'
+        _highlight(frame, status, margin, y, scale)
+        rail_x = width-margin
+        cv2.line(frame, (rail_x, round(.3*height)), (rail_x, round(.7*height)), (255,255,255), 1)
+        for position in (.3,.4,.6,.7):
+            cv2.line(frame, (rail_x-round(5*scale), round(position*height)),
+                        (rail_x, round(position*height)), (255,255,255), 1)
+        if lever.position is not None:
+            cv2.circle(frame, (rail_x, round(lever.position*height)), max(2,round(3*scale)), (255,255,255), -1)
+        controls = ['Left 1-7: C-B | Right 1: flat, 2: sharp',
+                    'Center then up/down: octave | Both fists: confirm']
+    else:
+        controls = ['Left 1-7: chord | Fist: stop', 'Both fists: Key Selection']
+    controls.append('h: hide hints | d: diagnostics | q: quit')
+    if underflows:
+        controls.append(f'Audio underruns: {underflows}')
+    if debug_hands is not None:
+        controls = [line for hand in debug_hands for line in hand_debug_lines(hand)] + controls
+        if not debug_hands:
+            controls.insert(0, 'No hands detected')
+    if not show_hints:
+        controls = []
+    line_height = cv2.getTextSize('Ag', cv2.FONT_HERSHEY_SIMPLEX, .42*scale, max(1,round(scale)))
+    step = line_height[0][1] + line_height[1] + 2*max(2,round(5*scale)) + gap
+    y = height-margin-step*len(controls)+gap
+    for line in controls:
+        _highlight(frame, line, width-margin, y, scale, right=True)
+        y += step
+    chord_height = cv2.getTextSize('Ag', cv2.FONT_HERSHEY_SIMPLEX, 1.15*scale, max(1,round(2*scale)))
+    box_height = chord_height[0][1] + chord_height[1] + 2*max(2,round(5*scale))
+    symbol = chord_symbol(controller)
+    if symbol:
+        if show_hints:
+            _highlight(frame, symbol, margin, height-margin-box_height, scale, large=True)
+        else:
+            _highlight(frame, symbol, width//2, height-margin-box_height//2,
+                       scale, large=True, centered=True)
 
 
 def hand_debug_lines(hand):
@@ -20,28 +115,6 @@ def hand_debug_lines(hand):
         lines.append(f'{name.value}: {angles}  {state}')
     return lines
 
-
-def draw_hand_debug(frame, hands):
-    """Draw per-hand diagnostic panels on the final, mirrored display frame."""
-    height, width = frame.shape[:2]
-    scale = min(width / 640, height / 480)
-    font_scale = 0.40 * scale
-    spacing = max(1, round(22 * scale))
-    margin = max(1, round(8 * scale))
-    thickness = max(1, round(scale))
-    cv2.rectangle(frame, (0, 0), (width - 1, spacing * 8 + margin), (25, 25, 25), -1)
-    thresholds = (f'Debug [d]: Up/Down {Finger.UP_THRESHOLD:g}/{Finger.DOWN_THRESHOLD:g}; '
-                  f'thumb {Finger.THUMB_UP_THRESHOLD:g}/{Finger.THUMB_DOWN_THRESHOLD:g}')
-    cv2.putText(frame, thresholds,
-                (margin, spacing), cv2.FONT_HERSHEY_SIMPLEX, font_scale,
-                (255, 255, 255), thickness)
-    panels = [hand_debug_lines(hand) for hand in hands] or [['No hands detected']]
-    for index, lines in enumerate(panels):
-        x = margin + index * (width // max(2, len(panels)))
-        for row, line in enumerate(lines):
-            color = (0, 200, 255) if line.endswith(('Uncertain', 'Invalid')) else (230, 230, 230)
-            cv2.putText(frame, line, (x, spacing * (row + 2)),
-                        cv2.FONT_HERSHEY_SIMPLEX, font_scale, color, thickness)
 
 HAND_CONNECTIONS = [
     (0, 1), (1, 2), (2, 3), (3, 4),          # thumb

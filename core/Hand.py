@@ -1,9 +1,10 @@
 """Geometry of one detected hand, independent of display orientation."""
 
+from collections.abc import Mapping, Sequence
 from enum import Enum
 from math import acos, degrees, dist, isfinite
 from types import MappingProxyType
-from typing import ClassVar, Mapping, Protocol, Sequence
+from typing import ClassVar, Protocol
 
 from core.Finger import Finger, FingerName
 

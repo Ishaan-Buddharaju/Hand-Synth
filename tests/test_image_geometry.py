@@ -2,8 +2,8 @@ import math
 import unittest
 from types import SimpleNamespace
 
-from core.Hand import Hand
 from core.Finger import FingerName
+from core.Hand import Hand
 
 
 class ImageGeometryTests(unittest.TestCase):

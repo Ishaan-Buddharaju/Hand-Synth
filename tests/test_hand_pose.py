@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 
 from core.Finger import FingerName
-from core.Hand import Handedness, Hand
+from core.Hand import Hand, Handedness
 
 
 def straight_hand():
