@@ -3,6 +3,7 @@ from math import isfinite
 import cv2
 
 from core.HandPose import HandPose
+from core.Harmony import note_name
 from core.PerformanceController import PerformanceMode
 
 
@@ -29,7 +30,7 @@ def _highlight(frame, text, x, y, scale, *, right=False, large=False, centered=F
 
 
 def chord_symbol(controller):
-    """Return the active major-key triad in lead-sheet notation, or an empty string when silent."""
+    """Return the active chord in lead-sheet notation, or an empty string when silent."""
     degree = controller.active_degree
     if not controller.target_notes or degree is None:
         return ''
@@ -39,8 +40,18 @@ def chord_symbol(controller):
     natural = dict(zip(letters, (0, 2, 4, 5, 7, 9, 11)))[letter]
     delta = (harmony.note(degree) - natural + 6) % 12 - 6
     accidental = '#' * delta if delta >= 0 else 'b' * -delta
-    suffix = {1: '', 2: 'm', 3: 'm', 4: '', 5: '', 6: 'm', 7: 'dim'}[degree]
-    return letter + accidental + suffix
+    _, suffix, offsets = controller.patch.chord_spec(
+        harmony, degree, controller.active_structure, controller.quality_lever.quality)
+    symbol = letter + accidental + suffix
+    bass = controller.target_notes[0] % 12
+    if bass != harmony.note(degree) % 12:
+        tone_index = next(i for i, note in enumerate(controller.chord_root_notes()) if note % 12 == bass)
+        bass_degree = degree + offsets[tone_index]
+        bass_letter = letters[(letters.index(harmony.spelling[0]) + bass_degree - 1) % 7]
+        natural = dict(zip(letters, (0, 2, 4, 5, 7, 9, 11)))[bass_letter]
+        delta = (bass - natural + 6) % 12 - 6
+        symbol += '/' + bass_letter + ('#' * delta if delta >= 0 else 'b' * -delta)
+    return symbol
 
 
 def draw_performance(frame, controller, underflows=0, debug_hands=None, show_hints=True):
@@ -58,22 +69,43 @@ def draw_performance(frame, controller, underflows=0, debug_hands=None, show_hin
     y += _highlight(frame, harmony.key_label + (' (candidate)' if selecting else ''),
                     margin, y, scale) + gap
     y += _highlight(frame, f'Octave {octave:+d}', margin, y, scale) + gap
-    if selecting and show_hints:
+    if not selecting and (show_hints or controller.quality_lever.quality is not None):
+        quality = ('Fixed structure' if controller.active_structure in (2,3,4,7)
+                   else controller.quality_lever.quality or 'Auto')
+        label = f'Quality: {quality}'
+        if show_hints and controller.quality_lever.angle is not None:
+            label += f' | Right tilt {controller.quality_lever.angle:+.0f} deg'
+        y += _highlight(frame, label, margin, y, scale) + gap
+    guide = None
+    if selecting:
         lever = controller.octave_lever
-        status = 'Push up/down' if lever.armed else 'Return to center'
-        _highlight(frame, status, margin, y, scale)
-        rail_x = width-margin
-        cv2.line(frame, (rail_x, round(.3*height)), (rail_x, round(.7*height)), (255,255,255), 1)
-        for position in (.3,.4,.6,.7):
-            cv2.line(frame, (rail_x-round(5*scale), round(position*height)),
-                        (rail_x, round(position*height)), (255,255,255), 1)
-        if lever.position is not None:
-            cv2.circle(frame, (rail_x, round(lever.position*height)), max(2,round(3*scale)), (255,255,255), -1)
+        if show_hints:
+            status = 'Push up/down' if lever.armed else 'Return to center'
+            _highlight(frame, status, margin, y, scale)
+        guide = ((lever.UP_ZONE, lever.CENTER_MIN, lever.CENTER_MAX, lever.DOWN_ZONE),
+                 (lever.position,))
         controls = ['Left 1-7: C-B | Right 1: flat, 2: sharp',
                     'Center then up/down: octave | Both fists: confirm']
     else:
         controls = ['Left 1-7: chord | Fist: stop', 'Both fists: Key Selection']
-    controls.append('h: hide hints | d: diagnostics | q: quit')
+        controls.append('Right 1: 7th  2: dom7  3: m7b5  4: dim7')
+        controls.append('Right 5: 9th  6: 6th  7: 7sus4 | Tilt: minor/major')
+    if controller.auto_inversion and not selecting:
+        lever = controller.inversion_lever
+        label = 'Auto inversion'
+        if controller.target_notes:
+            label += f' | Bass {note_name(controller.target_notes[0])}'
+        if show_hints:
+            status = ('No left hand tracked' if lever.top is None else
+                      'Push top/wrist' if lever.armed else 'Center hand to arm')
+            label += ' | ' + status
+            controls.append('Hand top: invert up | Wrist: invert down')
+            if lever.top is not None:
+                controls.append(f'Top {lever.top:.0%} | Wrist {lever.wrist:.0%} | Center {(lever.top+lever.wrist)/2:.0%}')
+        guide = ((lever.TOP_TRIGGER, lever.CENTER_MIN, lever.CENTER_MAX, lever.BOTTOM_TRIGGER),
+                 (lever.top, lever.wrist))
+        _highlight(frame, label, margin, y, scale)
+    controls.append('i: auto inversion | h: hints | d: diagnostics | q: quit')
     if underflows:
         controls.append(f'Audio underruns: {underflows}')
     if debug_hands is not None:
@@ -86,7 +118,8 @@ def draw_performance(frame, controller, underflows=0, debug_hands=None, show_hin
     step = line_height[0][1] + line_height[1] + 2*max(2,round(5*scale)) + gap
     y = height-margin-step*len(controls)+gap
     for line in controls:
-        _highlight(frame, line, width-margin, y, scale, right=True)
+        anchor = width-margin-(round(18*scale) if guide else 0)
+        _highlight(frame, line, anchor, y, scale, right=True)
         y += step
     chord_height = cv2.getTextSize('Ag', cv2.FONT_HERSHEY_SIMPLEX, 1.15*scale, max(1,round(2*scale)))
     box_height = chord_height[0][1] + chord_height[1] + 2*max(2,round(5*scale))
@@ -97,6 +130,30 @@ def draw_performance(frame, controller, underflows=0, debug_hands=None, show_hin
         else:
             _highlight(frame, symbol, width//2, height-margin-box_height//2,
                        scale, large=True, centered=True)
+    if guide is not None:
+        _draw_lever_guide(frame, guide[0], guide[1], scale, margin)
+
+
+def _draw_lever_guide(frame, zones, positions, scale, margin):
+    height, width = frame.shape[:2]
+    x = width-margin
+    thickness = max(2, round(2*scale))
+    cyan, green, yellow = (255, 220, 0), (80, 240, 80), (0, 220, 255)
+    start, end = (x, round(zones[0]*height)), (x, round(zones[-1]*height))
+    cv2.line(frame, start, end, (0, 0, 0), thickness+2, cv2.LINE_AA)
+    cv2.line(frame, start, end, cyan, thickness, cv2.LINE_AA)
+    cv2.line(frame, (x, round(zones[1]*height)), (x, round(zones[2]*height)),
+             green, thickness+2, cv2.LINE_AA)
+    for position in zones:
+        a, b = (x-round(8*scale), round(position*height)), (x, round(position*height))
+        cv2.line(frame, a, b, (0, 0, 0), thickness+2, cv2.LINE_AA)
+        cv2.line(frame, a, b, cyan, thickness, cv2.LINE_AA)
+    radius = max(4, round(5*scale))
+    for position in positions:
+        if position is not None:
+            center = (x, round(position*height))
+            cv2.circle(frame, center, radius+2, (0, 0, 0), -1, cv2.LINE_AA)
+            cv2.circle(frame, center, radius, yellow, -1, cv2.LINE_AA)
 
 
 def hand_debug_lines(hand):

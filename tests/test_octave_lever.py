@@ -10,7 +10,7 @@ from core.PerformanceController import PerformanceController, left_palm_position
 class LeverTests(unittest.TestCase):
     def test_tracked_unknown_or_fist_can_operate_lever(self):
         for pose in (None, P.FIST):
-            c = PerformanceController()
+            c = PerformanceController(chord_hold_ms=100)
             c.update(P.FIST,P.FIST,0)
             c.update(P.FIST,P.FIST,100)
             for time, y in ((200,.5),(300,.5),(400,.2),(500,.2)):
@@ -26,11 +26,13 @@ class LeverTests(unittest.TestCase):
         self.assertEqual(lever.update(.2,0),0)
         self.assertEqual(lever.update(.2,1000),0)
         lever.update(.5,1100)
-        lever.update(.5,1200)
+        lever.update(.5,1149)
+        self.assertFalse(lever.armed)
+        lever.update(.5,1150)
         self.assertTrue(lever.armed)
         self.assertEqual(lever.update(.2,1300),0)
-        self.assertEqual(lever.update(.2,1399),0)
-        self.assertEqual(lever.update(.2,1400),1)
+        self.assertEqual(lever.update(.2,1349),0)
+        self.assertEqual(lever.update(.2,1350),1)
         self.assertEqual(lever.update(.2,10000),0)
         self.assertEqual(lever.update(.8,10100),0)
         self.assertEqual(lever.update(.8,10200),0)
@@ -46,14 +48,14 @@ class LeverTests(unittest.TestCase):
         lever.update(.2,200)
         self.assertEqual(lever.update(.35,250),0)
         lever.update(.2,300)
-        self.assertEqual(lever.update(.2,350),0)
+        self.assertEqual(lever.update(.2,349),0)
         lever.update(None,400)
         lever.update(.2,500)
         self.assertEqual(lever.update(.2,1000),0)
         self.assertFalse(lever.armed)
 
     def test_confirm_range_and_silence(self):
-        c = PerformanceController()
+        c = PerformanceController(chord_hold_ms=100)
         c.update(P.FIST,P.FIST,0)
         c.update(P.FIST,P.FIST,100)
         time = 200

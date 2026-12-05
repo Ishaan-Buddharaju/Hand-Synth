@@ -31,10 +31,10 @@ class SynthEngine:
         self.underflows = 0
 
     def set_notes(self, notes):
-        """Publish up to three MIDI notes without resetting shared oscillators."""
+        """Publish up to five MIDI notes without resetting shared oscillators."""
         desired = frozenset(notes)
-        if len(desired) > 3 or any(not isinstance(n, int) or not 0 <= n <= 127 for n in desired):
-            raise ValueError('Expected up to three integer MIDI notes in 0..127')
+        if len(desired) > 5 or any(not isinstance(n, int) or not 0 <= n <= 127 for n in desired):
+            raise ValueError('Expected up to five integer MIDI notes in 0..127')
         self._desired = desired
 
     def render_into(self, output):

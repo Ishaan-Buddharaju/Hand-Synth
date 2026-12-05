@@ -29,8 +29,26 @@ class HarmonyTests(unittest.TestCase):
 
 
 class ControllerTests(unittest.TestCase):
+    def test_default_chord_delay_is_250ms_but_stop_and_modes_remain_100ms(self):
+        c = PerformanceController()
+        self.assertEqual(c.update(P.ONE,None,0), ())
+        self.assertEqual(c.update(P.ONE,None,100), ())
+        self.assertEqual(c.update(P.ONE,None,249), ())
+        self.assertEqual(c.update(P.ONE,None,250), (60,64,67))
+        c.update(P.TWO,None,300)
+        self.assertEqual(c.update(P.TWO,None,549), (60,64,67))
+        self.assertEqual(c.update(P.TWO,None,550), (62,65,69))
+        c.update(P.FIST,None,600)
+        self.assertEqual(c.update(P.FIST,None,700), ())
+        c.update(P.FIST,P.FIST,800)
+        c.update(P.FIST,P.FIST,900)
+        self.assertEqual(c.mode,PerformanceMode.KEY)
+        c.update(P.FOUR,P.TWO,1000)
+        c.update(P.FOUR,P.TWO,1100)
+        self.assertEqual(c.candidate_key.spelling,'F#')
+
     def setUp(self):
-        self.c = PerformanceController()
+        self.c = PerformanceController(chord_hold_ms=100)
 
     def hold(self, left, right, start):
         self.c.update(left,right,start)
@@ -100,7 +118,7 @@ class ControllerTests(unittest.TestCase):
     def test_left_fist_stops_with_any_non_fist_right_pose(self):
         for right in (None, P.ONE, P.TWO, P.THREE, P.FOUR, P.FIVE, P.SIX, P.SEVEN):
             for key_mode in (False, True):
-                self.c = PerformanceController()
+                self.c = PerformanceController(chord_hold_ms=100)
                 if key_mode:
                     self.hold(P.FIST,P.FIST,0)
                 else:

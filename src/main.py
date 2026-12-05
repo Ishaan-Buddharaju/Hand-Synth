@@ -10,6 +10,8 @@ from core.HandPose import recognize_pose
 from core.PerformanceController import (
     PerformanceController,
     left_palm_position,
+    left_hand_anchors,
+    right_hand_angle,
     select_hand_poses,
 )
 from utils.drawing import draw_landmarks, draw_performance
@@ -50,9 +52,13 @@ def main():
             ]
             poses = [recognize_pose(hand) for hand in hands]
             left_pose, right_pose = select_hand_poses(hands, poses)
+            top_y, wrist_y = left_hand_anchors(hands, results.hand_landmarks)
             synth.set_notes(controller.update(
                 left_pose, right_pose, ts,
                 left_palm_y=left_palm_position(hands, results.hand_landmarks),
+                left_top_y=top_y, left_wrist_y=wrist_y,
+                right_angle=right_hand_angle(hands, results.hand_landmarks,
+                                             (frame.shape[1],frame.shape[0])),
             ))
             synth.check_health()
 
@@ -68,6 +74,9 @@ def main():
                 show_debug = not show_debug
             elif key == ord('h'):
                 show_hints = not show_hints
+            elif key in (ord('i'), ord('I')):
+                controller.toggle_auto_inversion()
+                synth.set_notes(controller.target_notes)
             elif key == ord('q'):
                 break
 

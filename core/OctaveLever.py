@@ -9,7 +9,7 @@ class OctaveLever:
     CENTER_MAX = 0.6
     UP_ZONE = 0.3
     DOWN_ZONE = 0.7
-    DWELL_MS = 100
+    DWELL_MS = 50
 
     def __init__(self):
         self.reset()
